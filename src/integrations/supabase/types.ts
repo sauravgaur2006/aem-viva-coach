@@ -14,7 +14,182 @@ export type Database = {
   }
   public: {
     Tables: {
-      [_ in never]: never
+      profiles: {
+        Row: {
+          created_at: string
+          email: string
+          full_name: string | null
+          id: string
+          reg_no: string | null
+        }
+        Insert: {
+          created_at?: string
+          email: string
+          full_name?: string | null
+          id: string
+          reg_no?: string | null
+        }
+        Update: {
+          created_at?: string
+          email?: string
+          full_name?: string | null
+          id?: string
+          reg_no?: string | null
+        }
+        Relationships: []
+      }
+      questions: {
+        Row: {
+          created_at: string
+          difficulty: string
+          id: string
+          question: string
+          reference_answer: string
+          unit_id: number
+        }
+        Insert: {
+          created_at?: string
+          difficulty?: string
+          id?: string
+          question: string
+          reference_answer: string
+          unit_id: number
+        }
+        Update: {
+          created_at?: string
+          difficulty?: string
+          id?: string
+          question?: string
+          reference_answer?: string
+          unit_id?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "questions_unit_id_fkey"
+            columns: ["unit_id"]
+            isOneToOne: false
+            referencedRelation: "units"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      units: {
+        Row: {
+          description: string | null
+          id: number
+          title: string
+        }
+        Insert: {
+          description?: string | null
+          id: number
+          title: string
+        }
+        Update: {
+          description?: string | null
+          id?: number
+          title?: string
+        }
+        Relationships: []
+      }
+      viva_answers: {
+        Row: {
+          created_at: string
+          feedback: string | null
+          id: string
+          question_id: string
+          question_text: string
+          reference_answer: string
+          score: number
+          session_id: string
+          time_taken_sec: number | null
+          transcript: string | null
+          verdict: string | null
+        }
+        Insert: {
+          created_at?: string
+          feedback?: string | null
+          id?: string
+          question_id: string
+          question_text: string
+          reference_answer: string
+          score?: number
+          session_id: string
+          time_taken_sec?: number | null
+          transcript?: string | null
+          verdict?: string | null
+        }
+        Update: {
+          created_at?: string
+          feedback?: string | null
+          id?: string
+          question_id?: string
+          question_text?: string
+          reference_answer?: string
+          score?: number
+          session_id?: string
+          time_taken_sec?: number | null
+          transcript?: string | null
+          verdict?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "viva_answers_question_id_fkey"
+            columns: ["question_id"]
+            isOneToOne: false
+            referencedRelation: "questions"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "viva_answers_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: false
+            referencedRelation: "viva_sessions"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      viva_sessions: {
+        Row: {
+          completed_at: string | null
+          id: string
+          max_score: number
+          mode: string
+          started_at: string
+          status: string
+          termination_reason: string | null
+          total_score: number
+          unit_id: number | null
+          user_id: string
+          warnings: number
+        }
+        Insert: {
+          completed_at?: string | null
+          id?: string
+          max_score?: number
+          mode: string
+          started_at?: string
+          status?: string
+          termination_reason?: string | null
+          total_score?: number
+          unit_id?: number | null
+          user_id: string
+          warnings?: number
+        }
+        Update: {
+          completed_at?: string | null
+          id?: string
+          max_score?: number
+          mode?: string
+          started_at?: string
+          status?: string
+          termination_reason?: string | null
+          total_score?: number
+          unit_id?: number | null
+          user_id?: string
+          warnings?: number
+        }
+        Relationships: []
+      }
     }
     Views: {
       [_ in never]: never
