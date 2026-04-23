@@ -25,8 +25,7 @@ const App = () => (
           <Route path="/auth" element={<Auth />} />
           <Route path="/dashboard" element={<Dashboard />} />
           <Route path="/units" element={<Units />} />
-          <Route path="/viva/unit/:unitId" element={<Viva />} />
-          <Route path="/viva/full" element={<Viva />} />
+          <Route path="/viva/:mode/:unitId?" element={<Viva />} />
           <Route path="/result/:id" element={<Result />} />
           <Route path="/history" element={<History />} />
           {/* ADD ALL CUSTOM ROUTES ABOVE THE CATCH-ALL "*" ROUTE */}
