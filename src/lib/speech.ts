@@ -14,15 +14,28 @@ export const isSpeechSupported = () =>
 // Request microphone permission explicitly. Must be called from a user gesture.
 // Some browsers (esp. inside iframes) won't grant SpeechRecognition access
 // unless getUserMedia has been resolved at least once.
-export const requestMicPermission = async (): Promise<boolean> => {
+export const requestMicPermission = async (): Promise<{ ok: boolean; message?: string }> => {
   try {
+    if (!navigator.mediaDevices?.getUserMedia) {
+      return { ok: false, message: 'This browser cannot access the microphone.' };
+    }
+
     const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-    // We don't actually need to keep the stream open for SpeechRecognition.
     stream.getTracks().forEach(t => t.stop());
-    return true;
-  } catch (e) {
+    return { ok: true };
+  } catch (e: any) {
+    const name = e?.name;
+    const message =
+      name === 'NotAllowedError' || name === 'PermissionDeniedError'
+        ? 'Microphone access was blocked. Allow it in your browser and try again.'
+        : name === 'NotFoundError'
+          ? 'No microphone was found on this device.'
+          : name === 'NotReadableError'
+            ? 'Your microphone is busy in another app or browser tab.'
+            : 'Microphone access failed. Check permissions and try again.';
+
     console.error('Microphone permission denied', e);
-    return false;
+    return { ok: false, message };
   }
 };
 
