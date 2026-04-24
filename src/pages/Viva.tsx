@@ -31,6 +31,7 @@ const Viva = () => {
   const [grading, setGrading] = useState(false);
   const [warningMsg, setWarningMsg] = useState<string | null>(null);
   const [micError, setMicError] = useState<string | null>(null);
+  const [awaitingResumeGesture, setAwaitingResumeGesture] = useState(false);
 
   const recognitionRef = useRef<any>(null);
   const timerRef = useRef<number | null>(null);
@@ -102,7 +103,9 @@ const Viva = () => {
   }, [stage]);
 
   const startListening = useCallback(() => {
+    if (recognitionRef.current) return;
     setMicError(null);
+    setAwaitingResumeGesture(false);
     if (!isSpeechSupported()) {
       setMicError('Speech recognition is not supported in this browser. Use Chrome or Edge.');
       toast.error('Speech recognition not supported in this browser. Use Chrome or Edge.');
@@ -121,17 +124,22 @@ const Viva = () => {
         if (e.error === 'no-speech') return;
         if (e.error === 'not-allowed' || e.error === 'service-not-allowed') {
           setMicError('Microphone blocked. Allow mic access in your browser and click Resume.');
+          setAwaitingResumeGesture(true);
           toast.error('Microphone blocked. Allow mic access in your browser and click "Resume".');
           setListening(false);
+          recognitionRef.current = null;
           return;
         }
         if (e.error === 'audio-capture') {
           setMicError('No microphone was detected on this device.');
+          setAwaitingResumeGesture(true);
           setListening(false);
+          recognitionRef.current = null;
           return;
         }
         if (e.error === 'aborted') return;
         setMicError(`Speech recognition error: ${e.error}`);
+        setAwaitingResumeGesture(true);
         console.warn('STT error', e);
       }
     );
@@ -144,7 +152,15 @@ const Viva = () => {
           // small delay so Chrome doesn't throw InvalidStateError
           setTimeout(() => {
             if ((stageRef.current === 'running' || startingRef.current) && recognitionRef.current === rec) {
-              try { rec.start(); } catch (err) { console.warn('restart failed', err); }
+              try {
+                rec.start();
+              } catch (err: any) {
+                console.warn('restart failed', err);
+                setListening(false);
+                setAwaitingResumeGesture(true);
+                setMicError('Microphone needs a fresh click to continue. Press Resume.');
+                recognitionRef.current = null;
+              }
             }
           }, 250);
         } else {
@@ -174,15 +190,15 @@ const Viva = () => {
     if (questions.length === 0) { toast.error('No questions loaded'); return; }
     startingRef.current = true;
     stopListening();
-    startListening();
 
     // Request mic permission up-front, inside the user-gesture handler.
     if (!micGrantedRef.current) {
-      const ok = await requestMicPermission();
-      if (!ok) {
+      const permission = await requestMicPermission();
+      if (!permission.ok) {
         startingRef.current = false;
-        setMicError('Microphone permission is required to convert your speech into text.');
-        toast.error('Microphone permission is required to take the viva.');
+        setMicError(permission.message || 'Microphone permission is required to convert your speech into text.');
+        setAwaitingResumeGesture(true);
+        toast.error(permission.message || 'Microphone permission is required to take the viva.');
         return;
       }
       micGrantedRef.current = true;
@@ -211,6 +227,7 @@ const Viva = () => {
     setTranscript('');
     setInterim('');
     startTimeRef.current = Date.now();
+    startListening();
 
     // try fullscreen
     try { await document.documentElement.requestFullscreen?.(); } catch {}
@@ -474,6 +491,11 @@ const Viva = () => {
             {micError && (
               <div className="mb-4 rounded-xl border border-accent-rose/30 bg-accent-rose/10 px-4 py-3 text-sm text-accent-rose">
                 {micError}
+              </div>
+            )}
+            {awaitingResumeGesture && !listening && (
+              <div className="mb-4 rounded-xl border border-accent-amber/30 bg-accent-amber/10 px-4 py-3 text-sm text-accent-amber">
+                Tap <strong>Resume</strong> once after allowing microphone access.
               </div>
             )}
             <p className="text-text-primary leading-relaxed text-base">
