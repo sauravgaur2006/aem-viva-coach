@@ -6,19 +6,33 @@ import { supabase } from '@/integrations/supabase/client';
 import BackgroundCanvas from '@/components/BackgroundCanvas';
 import Navbar from '@/components/Navbar';
 
+const UNIT_TITLES: Record<number, string> = {
+  1: 'Unit 1',
+  2: 'Unit 2',
+  3: 'Unit 3',
+  4: 'Unit 4',
+  5: 'Unit 5',
+  6: 'Unit 6',
+};
+
 const History = () => {
   const navigate = useNavigate();
   const [sessions, setSessions] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
+  const [unitMap, setUnitMap] = useState<Record<number, string>>({});
 
   useEffect(() => {
     const init = async () => {
       const { data: { session } } = await supabase.auth.getSession();
       if (!session) { navigate('/auth'); return; }
-      const { data } = await supabase.from('viva_sessions')
-        .select('*, units(title)')
+      const [{ data }, { data: units }] = await Promise.all([
+        supabase.from('viva_sessions')
+        .select('*')
         .eq('user_id', session.user.id)
-        .order('started_at', { ascending: false });
+        .order('started_at', { ascending: false }),
+        supabase.from('units').select('id, title').order('id'),
+      ]);
+      setUnitMap(Object.fromEntries((units || []).map((unit) => [unit.id, unit.title])));
       setSessions(data || []);
       setLoading(false);
     };
@@ -60,7 +74,7 @@ const History = () => {
                       </div>
                       <div className="min-w-0 flex-1">
                         <h3 className="font-grotesk font-bold text-white text-base truncate">
-                          {s.mode === 'full' ? 'Full Syllabus' : s.units?.title || `Unit ${s.unit_id}`}
+                          {s.mode === 'full' ? 'Full Syllabus' : unitMap[s.unit_id] || UNIT_TITLES[s.unit_id] || `Unit ${s.unit_id}`}
                         </h3>
                         <p className="text-text-secondary text-xs flex items-center gap-2 mt-0.5">
                           <Clock className="w-3 h-3" />
