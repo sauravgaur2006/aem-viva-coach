@@ -11,6 +11,21 @@ declare global {
 export const isSpeechSupported = () =>
   typeof window !== 'undefined' && !!(window.SpeechRecognition || window.webkitSpeechRecognition);
 
+// Request microphone permission explicitly. Must be called from a user gesture.
+// Some browsers (esp. inside iframes) won't grant SpeechRecognition access
+// unless getUserMedia has been resolved at least once.
+export const requestMicPermission = async (): Promise<boolean> => {
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    // We don't actually need to keep the stream open for SpeechRecognition.
+    stream.getTracks().forEach(t => t.stop());
+    return true;
+  } catch (e) {
+    console.error('Microphone permission denied', e);
+    return false;
+  }
+};
+
 export const createRecognition = (onResult: (text: string, isFinal: boolean) => void, onError?: (e: any) => void) => {
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
   if (!SR) return null;

@@ -6,7 +6,7 @@ import { Mic, MicOff, AlertTriangle, Clock, Loader2, Camera } from 'lucide-react
 import { supabase } from '@/integrations/supabase/client';
 import BackgroundCanvas from '@/components/BackgroundCanvas';
 import CameraProctor from '@/components/proctor/CameraProctor';
-import { createRecognition, isSpeechSupported } from '@/lib/speech';
+import { createRecognition, isSpeechSupported, requestMicPermission } from '@/lib/speech';
 
 const QUESTION_SECONDS = 180;
 const MAX_WARNINGS = 3;
@@ -36,6 +36,8 @@ const Viva = () => {
   const startTimeRef = useRef<number>(0);
   const transcriptRef = useRef('');
   const stageRef = useRef<Stage>('briefing');
+  const micGrantedRef = useRef(false);
+  const runningSinceRef = useRef<number>(0);
 
   useEffect(() => { stageRef.current = stage; }, [stage]);
   useEffect(() => { transcriptRef.current = transcript; }, [transcript]);
@@ -61,12 +63,20 @@ const Viva = () => {
   // Tab visibility / fullscreen exit / blur => terminate
   useEffect(() => {
     if (stage !== 'running') return;
+    // Grace period after stage flips to 'running' so that the browser's
+    // mic/camera permission prompt (which steals focus) doesn't immediately
+    // trigger a blur-based termination.
+    const GRACE_MS = 2500;
     const onVis = () => {
       if (document.visibilityState === 'hidden') {
+        if (Date.now() - runningSinceRef.current < GRACE_MS) return;
         terminateSession('Tab/window switched');
       }
     };
-    const onBlur = () => terminateSession('Window lost focus');
+    const onBlur = () => {
+      if (Date.now() - runningSinceRef.current < GRACE_MS) return;
+      terminateSession('Window lost focus');
+    };
     document.addEventListener('visibilitychange', onVis);
     window.addEventListener('blur', onBlur);
     return () => {
@@ -104,6 +114,12 @@ const Viva = () => {
       },
       (e) => {
         if (e.error === 'no-speech') return;
+        if (e.error === 'not-allowed' || e.error === 'service-not-allowed') {
+          toast.error('Microphone blocked. Allow mic access in your browser and click "Resume".');
+          setListening(false);
+          return;
+        }
+        if (e.error === 'aborted') return;
         console.warn('STT error', e);
       }
     );
@@ -113,13 +129,21 @@ const Viva = () => {
       rec.onend = () => {
         // auto-restart if still in running stage
         if (stageRef.current === 'running' && recognitionRef.current === rec) {
-          try { rec.start(); } catch {}
+          // small delay so Chrome doesn't throw InvalidStateError
+          setTimeout(() => {
+            if (stageRef.current === 'running' && recognitionRef.current === rec) {
+              try { rec.start(); } catch (err) { console.warn('restart failed', err); }
+            }
+          }, 250);
+        } else {
+          setListening(false);
         }
       };
       rec.start();
       setListening(true);
     } catch (e) {
       console.error(e);
+      toast.error('Could not start microphone. Check browser permissions.');
     }
   }, []);
 
@@ -135,6 +159,15 @@ const Viva = () => {
 
   const beginTest = async () => {
     if (questions.length === 0) { toast.error('No questions loaded'); return; }
+    // Request mic permission up-front, inside the user-gesture handler.
+    if (!micGrantedRef.current) {
+      const ok = await requestMicPermission();
+      if (!ok) {
+        toast.error('Microphone permission is required to take the viva.');
+        return;
+      }
+      micGrantedRef.current = true;
+    }
     const { data: { session: auth } } = await supabase.auth.getSession();
     if (!auth) { navigate('/auth'); return; }
     const { data, error } = await supabase.from('viva_sessions').insert({
@@ -146,12 +179,13 @@ const Viva = () => {
     if (error || !data) { toast.error('Could not start session'); return; }
     setSessionId(data.id);
     setStage('running');
+    runningSinceRef.current = Date.now();
     setCurrentIdx(0);
     setTimeLeft(QUESTION_SECONDS);
     setTranscript('');
     setInterim('');
     startTimeRef.current = Date.now();
-    setTimeout(startListening, 400);
+    setTimeout(startListening, 600);
 
     // try fullscreen
     try { await document.documentElement.requestFullscreen?.(); } catch {}
