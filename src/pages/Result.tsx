@@ -12,14 +12,30 @@ const Result = () => {
   const [session, setSession] = useState<any>(null);
   const [answers, setAnswers] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
+  const [unitTitle, setUnitTitle] = useState<string | null>(null);
 
   useEffect(() => {
     const init = async () => {
       const { data: { session: auth } } = await supabase.auth.getSession();
       if (!auth) { navigate('/auth'); return; }
-      const { data: s } = await supabase.from('viva_sessions').select('*, units(title)').eq('id', id).maybeSingle();
-      const { data: a } = await supabase.from('viva_answers').select('*').eq('session_id', id).order('created_at');
-      setSession(s); setAnswers(a || []); setLoading(false);
+      const [{ data: s, error: sessionError }, { data: a, error: answersError }] = await Promise.all([
+        supabase.from('viva_sessions').select('*').eq('id', id).maybeSingle(),
+        supabase.from('viva_answers').select('*').eq('session_id', id).order('created_at'),
+      ]);
+
+      if (sessionError) console.error('Failed to load result session', sessionError);
+      if (answersError) console.error('Failed to load result answers', answersError);
+
+      if (s?.unit_id) {
+        const { data: unit } = await supabase.from('units').select('title').eq('id', s.unit_id).maybeSingle();
+        setUnitTitle(unit?.title ?? null);
+      } else {
+        setUnitTitle(null);
+      }
+
+      setSession(s);
+      setAnswers(a || []);
+      setLoading(false);
     };
     init();
   }, [id, navigate]);
@@ -50,7 +66,7 @@ const Result = () => {
               </div>
             )}
             <p className="text-text-secondary text-sm uppercase tracking-wider font-bold mb-2">
-              {session.mode === 'full' ? 'Full Syllabus Viva' : session.units?.title}
+              {session.mode === 'full' ? 'Full Syllabus Viva' : unitTitle || `Unit ${session.unit_id}`}
             </p>
             <div className="flex items-end gap-4 mb-2">
               <h1 className={`font-grotesk text-7xl md:text-8xl font-black text-${color} leading-none`}>{session.total_score}</h1>
