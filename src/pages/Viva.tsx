@@ -102,6 +102,16 @@ const Viva = () => {
     };
   }, [stage]);
 
+  const stopListening = useCallback(() => {
+    const rec = recognitionRef.current;
+    if (rec) {
+      rec.onend = null;
+      try { rec.stop(); } catch {}
+    }
+    recognitionRef.current = null;
+    setListening(false);
+  }, []);
+
   const primeMicAccess = useCallback(() => {
     if (micGrantedRef.current) return;
     requestMicPermission().then((permission) => {
@@ -203,16 +213,6 @@ const Viva = () => {
     primeMicAccess();
     startListening(true);
   }, [primeMicAccess, startListening]);
-
-  const stopListening = useCallback(() => {
-    const rec = recognitionRef.current;
-    if (rec) {
-      rec.onend = null;
-      try { rec.stop(); } catch {}
-    }
-    recognitionRef.current = null;
-    setListening(false);
-  }, []);
 
   const beginTest = async () => {
     if (questions.length === 0) { toast.error('No questions loaded'); return; }
