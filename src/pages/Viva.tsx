@@ -471,6 +471,11 @@ const Viva = () => {
                 {listening ? <><MicOff className="w-3.5 h-3.5" /> Pause</> : <><Mic className="w-3.5 h-3.5" /> Resume</>}
               </button>
             </div>
+            {micError && (
+              <div className="mb-4 rounded-xl border border-accent-rose/30 bg-accent-rose/10 px-4 py-3 text-sm text-accent-rose">
+                {micError}
+              </div>
+            )}
             <p className="text-text-primary leading-relaxed text-base">
               {transcript || <span className="text-text-secondary italic">Your spoken answer will appear here…</span>}
               {interim && <span className="text-text-secondary"> {interim}</span>}
