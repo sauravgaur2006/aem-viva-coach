@@ -102,14 +102,38 @@ const Viva = () => {
     };
   }, [stage]);
 
-  const startListening = useCallback(() => {
-    if (recognitionRef.current) return;
+  const stopListening = useCallback(() => {
+    const rec = recognitionRef.current;
+    if (rec) {
+      rec.onend = null;
+      try { rec.stop(); } catch {}
+    }
+    recognitionRef.current = null;
+    setListening(false);
+  }, []);
+
+  const primeMicAccess = useCallback(() => {
+    if (micGrantedRef.current) return;
+    requestMicPermission().then((permission) => {
+      if (permission.ok) {
+        micGrantedRef.current = true;
+        return;
+      }
+      setMicError(permission.message || 'Microphone permission is required to convert your speech into text.');
+      setAwaitingResumeGesture(true);
+      stopListening();
+      toast.error(permission.message || 'Microphone permission is required to take the viva.');
+    });
+  }, [stopListening]);
+
+  const startListening = useCallback((fromGesture = false) => {
+    if (recognitionRef.current) return true;
     setMicError(null);
     setAwaitingResumeGesture(false);
     if (!isSpeechSupported()) {
       setMicError('Speech recognition is not supported in this browser. Use Chrome or Edge.');
       toast.error('Speech recognition not supported in this browser. Use Chrome or Edge.');
-      return;
+      return false;
     }
     const rec = createRecognition(
       (text, isFinal) => {
@@ -143,7 +167,7 @@ const Viva = () => {
         console.warn('STT error', e);
       }
     );
-    if (!rec) return;
+    if (!rec) return false;
     recognitionRef.current = rec;
     try {
       rec.onend = () => {
@@ -169,42 +193,41 @@ const Viva = () => {
       };
       rec.start();
       setListening(true);
-    } catch (e) {
+      return true;
+    } catch (e: any) {
       console.error(e);
-      setMicError('Could not start microphone. Check browser permissions and click Resume.');
+      recognitionRef.current = null;
+      setListening(false);
+      setAwaitingResumeGesture(true);
+      setMicError(
+        fromGesture
+          ? 'Microphone could not start. Allow browser access, then tap Resume again.'
+          : 'Could not start microphone. Check browser permissions and click Resume.'
+      );
       toast.error('Could not start microphone. Check browser permissions.');
+      return false;
     }
   }, []);
 
-  const stopListening = useCallback(() => {
-    const rec = recognitionRef.current;
-    if (rec) {
-      rec.onend = null;
-      try { rec.stop(); } catch {}
-    }
-    recognitionRef.current = null;
-    setListening(false);
-  }, []);
+  const resumeListening = useCallback(() => {
+    primeMicAccess();
+    startListening(true);
+  }, [primeMicAccess, startListening]);
 
   const beginTest = async () => {
     if (questions.length === 0) { toast.error('No questions loaded'); return; }
     startingRef.current = true;
     stopListening();
+    startListening(true);
+    primeMicAccess();
 
-    // Request mic permission up-front, inside the user-gesture handler.
-    if (!micGrantedRef.current) {
-      const permission = await requestMicPermission();
-      if (!permission.ok) {
-        startingRef.current = false;
-        setMicError(permission.message || 'Microphone permission is required to convert your speech into text.');
-        setAwaitingResumeGesture(true);
-        toast.error(permission.message || 'Microphone permission is required to take the viva.');
-        return;
-      }
-      micGrantedRef.current = true;
-    }
     const { data: { session: auth } } = await supabase.auth.getSession();
-    if (!auth) { navigate('/auth'); return; }
+    if (!auth) {
+      startingRef.current = false;
+      stopListening();
+      navigate('/auth');
+      return;
+    }
     const { data, error } = await supabase.from('viva_sessions').insert({
       user_id: auth.user.id,
       mode: mode === 'full' ? 'full' : 'unit',
@@ -227,7 +250,6 @@ const Viva = () => {
     setTranscript('');
     setInterim('');
     startTimeRef.current = Date.now();
-    startListening();
 
     // try fullscreen
     try { await document.documentElement.requestFullscreen?.(); } catch {}
@@ -483,7 +505,7 @@ const Viva = () => {
                 <div className={`w-2.5 h-2.5 rounded-full ${listening ? 'bg-accent-cyan animate-pulse shadow-[0_0_10px_rgba(6,214,160,0.6)]' : 'bg-white/30'}`} />
                 <span className="text-text-secondary text-xs font-bold uppercase tracking-wider">{listening ? 'Listening…' : 'Mic off'}</span>
               </div>
-              <button onClick={listening ? stopListening : startListening}
+              <button onClick={listening ? stopListening : resumeListening}
                 className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all ${listening ? 'bg-accent-rose/15 text-accent-rose border border-accent-rose/30 hover:bg-accent-rose/25' : 'bg-accent-cyan/15 text-accent-cyan border border-accent-cyan/30 hover:bg-accent-cyan/25'}`}>
                 {listening ? <><MicOff className="w-3.5 h-3.5" /> Pause</> : <><Mic className="w-3.5 h-3.5" /> Resume</>}
               </button>
