@@ -30,13 +30,16 @@ const Viva = () => {
   const [results, setResults] = useState<any[]>([]);
   const [grading, setGrading] = useState(false);
   const [warningMsg, setWarningMsg] = useState<string | null>(null);
+  const [micError, setMicError] = useState<string | null>(null);
 
   const recognitionRef = useRef<any>(null);
   const timerRef = useRef<number | null>(null);
   const startTimeRef = useRef<number>(0);
   const transcriptRef = useRef('');
   const stageRef = useRef<Stage>('briefing');
+  const sessionIdRef = useRef<string | null>(null);
   const micGrantedRef = useRef(false);
+  const startingRef = useRef(false);
   const runningSinceRef = useRef<number>(0);
 
   useEffect(() => { stageRef.current = stage; }, [stage]);
@@ -99,7 +102,9 @@ const Viva = () => {
   }, [stage]);
 
   const startListening = useCallback(() => {
+    setMicError(null);
     if (!isSpeechSupported()) {
+      setMicError('Speech recognition is not supported in this browser. Use Chrome or Edge.');
       toast.error('Speech recognition not supported in this browser. Use Chrome or Edge.');
       return;
     }
@@ -115,11 +120,18 @@ const Viva = () => {
       (e) => {
         if (e.error === 'no-speech') return;
         if (e.error === 'not-allowed' || e.error === 'service-not-allowed') {
+          setMicError('Microphone blocked. Allow mic access in your browser and click Resume.');
           toast.error('Microphone blocked. Allow mic access in your browser and click "Resume".');
           setListening(false);
           return;
         }
+        if (e.error === 'audio-capture') {
+          setMicError('No microphone was detected on this device.');
+          setListening(false);
+          return;
+        }
         if (e.error === 'aborted') return;
+        setMicError(`Speech recognition error: ${e.error}`);
         console.warn('STT error', e);
       }
     );
@@ -128,10 +140,10 @@ const Viva = () => {
     try {
       rec.onend = () => {
         // auto-restart if still in running stage
-        if (stageRef.current === 'running' && recognitionRef.current === rec) {
+        if ((stageRef.current === 'running' || startingRef.current) && recognitionRef.current === rec) {
           // small delay so Chrome doesn't throw InvalidStateError
           setTimeout(() => {
-            if (stageRef.current === 'running' && recognitionRef.current === rec) {
+            if ((stageRef.current === 'running' || startingRef.current) && recognitionRef.current === rec) {
               try { rec.start(); } catch (err) { console.warn('restart failed', err); }
             }
           }, 250);
@@ -143,6 +155,7 @@ const Viva = () => {
       setListening(true);
     } catch (e) {
       console.error(e);
+      setMicError('Could not start microphone. Check browser permissions and click Resume.');
       toast.error('Could not start microphone. Check browser permissions.');
     }
   }, []);
@@ -159,10 +172,16 @@ const Viva = () => {
 
   const beginTest = async () => {
     if (questions.length === 0) { toast.error('No questions loaded'); return; }
+    startingRef.current = true;
+    stopListening();
+    startListening();
+
     // Request mic permission up-front, inside the user-gesture handler.
     if (!micGrantedRef.current) {
       const ok = await requestMicPermission();
       if (!ok) {
+        startingRef.current = false;
+        setMicError('Microphone permission is required to convert your speech into text.');
         toast.error('Microphone permission is required to take the viva.');
         return;
       }
@@ -176,16 +195,22 @@ const Viva = () => {
       unit_id: mode === 'unit' && unitId ? Number(unitId) : null,
       max_score: questions.length * 9,
     }).select().single();
-    if (error || !data) { toast.error('Could not start session'); return; }
+    if (error || !data) {
+      startingRef.current = false;
+      stopListening();
+      toast.error('Could not start session');
+      return;
+    }
+    sessionIdRef.current = data.id;
     setSessionId(data.id);
     setStage('running');
+    startingRef.current = false;
     runningSinceRef.current = Date.now();
     setCurrentIdx(0);
     setTimeLeft(QUESTION_SECONDS);
     setTranscript('');
     setInterim('');
     startTimeRef.current = Date.now();
-    setTimeout(startListening, 600);
 
     // try fullscreen
     try { await document.documentElement.requestFullscreen?.(); } catch {}
@@ -217,11 +242,12 @@ const Viva = () => {
       if (next >= MAX_WARNINGS) {
         terminateSession(`${MAX_WARNINGS} proctor warnings reached`);
       }
+      if (sessionIdRef.current) {
+        supabase.from('viva_sessions').update({ warnings: next }).eq('id', sessionIdRef.current).then(() => {});
+      }
       return next;
     });
-    // persist on session
-    supabase.from('viva_sessions').update({ warnings: warnings + 1 }).eq('id', sessionId!).then(() => {});
-  }, [sessionId, warnings]);
+  }, []);
 
   const gradeAnswer = async (q: any, finalTranscript: string, timeTakenSec: number) => {
     try {
@@ -233,7 +259,7 @@ const Viva = () => {
       const score = data.score ?? 0;
       const feedback = data.feedback || '';
       await supabase.from('viva_answers').insert({
-        session_id: sessionId,
+        session_id: sessionIdRef.current,
         question_id: q.id,
         question_text: q.question,
         reference_answer: q.reference_answer,
@@ -246,7 +272,7 @@ const Viva = () => {
       console.error('grading failed', e);
       toast.error('Grading service unavailable for this question');
       await supabase.from('viva_answers').insert({
-        session_id: sessionId,
+        session_id: sessionIdRef.current,
         question_id: q.id,
         question_text: q.question,
         reference_answer: q.reference_answer,
@@ -284,40 +310,47 @@ const Viva = () => {
   };
 
   const finalizeSession = async (allResults: any[]) => {
+    const activeSessionId = sessionIdRef.current;
+    if (!activeSessionId) {
+      toast.error('Result could not be saved because the session was missing.');
+      navigate('/dashboard');
+      return;
+    }
     const total = allResults.reduce((a, r) => a + (r.score || 0), 0);
     await supabase.from('viva_sessions').update({
       status: 'completed', total_score: total, completed_at: new Date().toISOString(),
-    }).eq('id', sessionId!);
+    }).eq('id', activeSessionId);
     setStage('done');
     if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
     toast.success('Viva completed!');
-    navigate(`/result/${sessionId}`);
+    navigate(`/result/${activeSessionId}`);
   };
 
   const terminateSession = async (reason: string) => {
+    const activeSessionId = sessionIdRef.current;
     if (stageRef.current !== 'running') return;
     setStage('submitting');
     stopListening();
     if (timerRef.current) clearInterval(timerRef.current);
     // grade current question with whatever we have
     const q = questions[currentIdx];
-    if (sessionId && q) {
+    if (activeSessionId && q) {
       const finalT = (transcriptRef.current + ' ' + interim).trim();
       await gradeAnswer(q, finalT, Math.round((Date.now() - startTimeRef.current) / 1000));
     }
-    if (sessionId) {
-      const { data: ans } = await supabase.from('viva_answers').select('score').eq('session_id', sessionId);
+    if (activeSessionId) {
+      const { data: ans } = await supabase.from('viva_answers').select('score').eq('session_id', activeSessionId);
       const total = (ans || []).reduce((a: number, r: any) => a + (r.score || 0), 0);
       await supabase.from('viva_sessions').update({
         status: 'terminated',
         termination_reason: reason,
         total_score: total,
         completed_at: new Date().toISOString(),
-      }).eq('id', sessionId);
+      }).eq('id', activeSessionId);
     }
     if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
     toast.error(`Test ended: ${reason}`);
-    if (sessionId) navigate(`/result/${sessionId}`);
+    if (activeSessionId) navigate(`/result/${activeSessionId}`);
     else navigate('/dashboard');
   };
 
@@ -438,6 +471,11 @@ const Viva = () => {
                 {listening ? <><MicOff className="w-3.5 h-3.5" /> Pause</> : <><Mic className="w-3.5 h-3.5" /> Resume</>}
               </button>
             </div>
+            {micError && (
+              <div className="mb-4 rounded-xl border border-accent-rose/30 bg-accent-rose/10 px-4 py-3 text-sm text-accent-rose">
+                {micError}
+              </div>
+            )}
             <p className="text-text-primary leading-relaxed text-base">
               {transcript || <span className="text-text-secondary italic">Your spoken answer will appear here…</span>}
               {interim && <span className="text-text-secondary"> {interim}</span>}
